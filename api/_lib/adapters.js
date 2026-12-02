@@ -177,5 +177,35 @@ export async function eventbrite(source, city) {
   });
 }
 
-export const ADAPTERS = { ticketmaster, bandsintown, ics, jsonld, eventbrite };
-export const ENV_FOR = { ticketmaster: "TICKETMASTER_API_KEY", bandsintown: "BANDSINTOWN_APP_ID", eventbrite: "EVENTBRITE_TOKEN" };
+/* ---------- SeatGeek Platform API (official; free client id) ---------- */
+export async function seatgeek(source, city) {
+  const id = need("SEATGEEK_CLIENT_ID"), cfg = source.config || {}, out = [];
+  const gte = new Date().toISOString().slice(0, 19), lte = new Date(Date.now() + (cfg.days || 120) * 864e5).toISOString().slice(0, 19);
+  for (let page = 1; page <= (cfg.pages || 4); page++) {
+    const q = new URLSearchParams({ client_id: id, lat: String(city.lat), lon: String(city.lng), range: (cfg.radius_miles || 30) + "mi", per_page: "100", page: String(page), "datetime_utc.gte": gte, "datetime_utc.lte": lte, sort: "datetime_utc.asc" });
+    if (cfg.taxonomies !== "all") q.set("taxonomies.name", "concert");
+    if (process.env.SEATGEEK_CLIENT_SECRET) q.set("client_secret", process.env.SEATGEEK_CLIENT_SECRET);
+    const j = await get("https://api.seatgeek.com/2/events?" + q, { json: true });
+    (j.events || []).forEach(e => out.push(sgEvent(e, city)));
+    if (!j.meta || page * 100 >= j.meta.total) break;
+  }
+  return out;
+}
+export function sgEvent(e, city) {
+  const v = e.venue || {}, perf = e.performers || [], st = e.stats || {};
+  const img = (perf.find(p => p.primary) || perf[0] || {}).image;
+  return {
+    externalId: "sg" + e.id, title: e.title || e.short_title, url: e.url, ticketUrl: e.url,
+    start: e.datetime_tbd ? (e.datetime_local || "").slice(0, 10) : e.datetime_local, tz: v.timezone || city.tz,
+    venue: v.name, address: [v.address, v.extended_address].filter(Boolean).join(", "), locality: v.city,
+    lat: v.location && v.location.lat, lng: v.location && v.location.lon,
+    artists: perf.map(p => p.name), description: e.description || "", image: img,
+    priceMin: st.lowest_price, priceMax: st.highest_price, currency: "USD",
+    genres: [...new Set(perf.flatMap(p => (p.genres || []).map(g => g.name)))].slice(0, 5),
+    categories: (e.taxonomies || []).some(t => /festival/i.test(t.name)) ? ["Festivals"] : [],
+    status: e.status === "cancelled" ? "cancelled" : e.status === "postponed" ? "postponed" : "scheduled"
+  };
+}
+
+export const ADAPTERS = { ticketmaster, seatgeek, bandsintown, ics, jsonld, eventbrite };
+export const ENV_FOR = { ticketmaster: "TICKETMASTER_API_KEY", seatgeek: "SEATGEEK_CLIENT_ID", bandsintown: "BANDSINTOWN_APP_ID", eventbrite: "EVENTBRITE_TOKEN" };

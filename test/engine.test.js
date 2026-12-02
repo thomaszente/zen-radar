@@ -100,3 +100,10 @@ test("runRefresh end-to-end with fake db + fake fetch", async () => {
   const r2 = await runRefresh(db, {});
   assert.equal(T.zr_events.length, 2); assert.equal(r2.new, 1); assert.equal(T.zr_events.find(e => e.title === "Techno Warehouse").is_new, true);
 });
+
+test("SeatGeek mapping", async () => {
+  const { sgEvent } = await import("../api/_lib/adapters.js");
+  const r = sgEvent({ id: 9, title: "Lane 8", datetime_local: "2027-03-04T21:00:00", venue: { name: "Stubb's", city: "Austin", timezone: "America/Chicago", location: { lat: 30.26, lon: -97.73 } }, performers: [{ name: "Lane 8", primary: true, image: "https://x/i.jpg", genres: [{ name: "Electronic" }] }], stats: { lowest_price: 45 }, taxonomies: [{ name: "concert" }] }, austin);
+  const n = toEvent(r, { source: { id: "sg", kind: "seatgeek", name: "SeatGeek", official: true }, city: austin });
+  assert.equal(n.local_time, "21:00"); assert.equal(n.price_min, 45); assert.equal(n.artists[0], "Lane 8"); assert.ok(n.categories.includes("Underground Electronic"));
+});

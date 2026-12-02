@@ -23,16 +23,39 @@ const S = { cities: [], sources: [], events: [], marks: {}, W: { profile: JSON.p
   f: { q: "", cats: new Set(), genre: "", priceMax: "", cls: "", from: "", to: "", when: "", showPassed: false }, monthCur: "", weekCur: "", scored: null, projects: null, ready: false, concierge: null };
 Object.defineProperty(S, "prefs", { get: () => S.W.profile });
 
-/* ---------- auth gate (same owner login as ZENTE'S WORLD) ---------- */
+/* ---------- auth: public sign-up / sign-in (owner gets the admin + MY WORLD extras) ---------- */
 async function gate() {
-  const g = document.createElement("div"); g.id = "gate";
-  g.innerHTML = `<form id="gForm"><h1>ZEN RADAR</h1><p>Discover your world</p><input id="gEmail" type="email" autocomplete="username" placeholder="Email" required><input id="gPass" type="password" autocomplete="current-password" placeholder="Password" required><button>Sign in</button><div class="msg" id="gMsg"></div><p style="font-size:14px;margin:12px 0 0">Same sign-in as ZENTE'S WORLD.</p></form>`;
-  document.body.append(g);
-  g.querySelector("#gForm").onsubmit = async ev => { ev.preventDefault(); const m = g.querySelector("#gMsg"); m.textContent = "Signing in…";
-    const r = await sb.auth.signInWithPassword({ email: g.querySelector("#gEmail").value.trim().toLowerCase(), password: g.querySelector("#gPass").value });
-    if (r.error) return m.textContent = r.error.message;
-    if (!(await ownerOk())) { await sb.auth.signOut(); return m.textContent = "This radar is private."; }
-    g.remove(); boot(); };
+  const g = document.createElement("div"); g.id = "gate"; let mode = "up";
+  const draw = () => {
+    g.innerHTML = `<div class="landing"><div class="lhero"><div class="eyebrow">ZEN RADAR</div><h1>The best things happening around you — for you and your friends.</h1>
+      <p>Underground parties, festivals, art, wellness and the nights worth traveling for, pulled live from event sites and ranked for your taste. Build shared lists with your crew.</p>
+      <div class="lpreview" id="lPreview"></div></div>
+      <form id="gForm"><h2>${mode === "up" ? "Create your radar" : "Welcome back"}</h2>
+        ${mode === "up" ? `<input id="gName" autocomplete="name" placeholder="Your name" required>` : ""}
+        <input id="gEmail" type="email" autocomplete="username" placeholder="Email" required>
+        <input id="gPass" type="password" autocomplete="${mode === "up" ? "new-password" : "current-password"}" placeholder="Password (8+ characters)" minlength="8" required>
+        <button>${mode === "up" ? "Sign up free" : "Sign in"}</button><div class="msg" id="gMsg"></div>
+        <p class="alt">${mode === "up" ? `Have an account? <a id="gMode">Sign in</a>` : `New here? <a id="gMode">Create an account</a>`} · <a id="gMagic">Email me a sign-in link</a></p>
+        <p class="fine">By continuing you agree to the <a href="/terms.html" target="_blank">Terms</a> and <a href="/privacy.html" target="_blank">Privacy Policy</a>.</p></form></div>`;
+    const msg = t => g.querySelector("#gMsg").textContent = t;
+    g.querySelector("#gMode").onclick = () => { mode = mode === "up" ? "in" : "up"; draw(); };
+    g.querySelector("#gMagic").onclick = async () => { const email = g.querySelector("#gEmail").value.trim().toLowerCase(); if (!email) return msg("Enter your email first.");
+      const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname + location.search } }); msg(error ? error.message : "Check your inbox for a sign-in link ✦"); };
+    g.querySelector("#gForm").onsubmit = async ev => { ev.preventDefault(); msg(mode === "up" ? "Creating your radar…" : "Signing in…");
+      const email = g.querySelector("#gEmail").value.trim().toLowerCase(), password = g.querySelector("#gPass").value;
+      const r = mode === "up" ? await sb.auth.signUp({ email, password, options: { data: { name: g.querySelector("#gName").value.trim() }, emailRedirectTo: location.origin + location.pathname + location.search } }) : await sb.auth.signInWithPassword({ email, password });
+      if (r.error) return msg(r.error.message);
+      if (mode === "up" && !r.data.session) return msg("Almost there — confirm your email, then come back.");
+      g.remove(); boot(); };
+    preview();
+  };
+  // signed-out preview: real upcoming events (readable publicly once the public schema is live)
+  async function preview() {
+    const { data } = await sb.from("zr_events").select("id,title,local_date,venue_name,image_url,city_id").gte("local_date", ymd(new Date())).eq("status", "scheduled").order("starts_at").limit(6);
+    const el = g.querySelector("#lPreview"); if (!el || !data || !data.length) return;
+    el.innerHTML = data.map(e => `<div class="lp">${url(e.image_url) ? `<img src="${esc(url(e.image_url))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}<b>${esc(e.title)}</b><small>${esc(fmtDay(e.local_date, { weekday: "short", month: "short", day: "numeric" }))} · ${esc(e.venue_name || "")}</small></div>`).join("");
+  }
+  draw(); document.body.append(g);
 }
 async function ownerOk() { const { data, error } = await sb.rpc("is_owner"); return !error && data === true; }
 async function token() { const { data } = await sb.auth.getSession(); return data.session && data.session.access_token; }
@@ -44,37 +67,50 @@ async function api(path, payload) {
 /* ---------- data ---------- */
 async function load() {
   const since = addDays(ymd(new Date()), -2);
+  const { data: u } = await sb.auth.getUser(); S.user = u && u.user;
+  S.owner = await ownerOk();
   const q = await Promise.all([
-    sb.from("zr_cities").select("*").order("sort"), sb.from("zr_sources").select("*").order("created_at"),
+    sb.from("zr_cities").select("*").order("sort"), S.owner ? sb.from("zr_sources").select("*").order("created_at") : Promise.resolve({ data: [] }),
     sb.from("zr_events").select("*").gte("local_date", since).order("starts_at").limit(5000),
-    sb.from("zr_marks").select("*"), sb.from("zr_runs").select("*").order("started_at", { ascending: false }).limit(5)
+    S.owner ? sb.from("zr_runs").select("*").order("started_at", { ascending: false }).limit(5) : Promise.resolve({ data: [] })
   ]);
   const bad = q.find(r => r.error); if (bad) throw bad.error;
-  [S.cities, S.sources, S.events] = [q[0].data, q[1].data, q[2].data];
-  S.marks = Object.fromEntries(q[3].data.map(m => [m.event_id, m])); S.runs = q[4].data || [];
+  [S.cities, S.sources, S.events] = [q[0].data, q[1].data, q[2].data]; S.runs = q[3].data || [];
+  // per-user marks (public schema) with fallback to the owner's original table
+  const um = await sb.from("zr_user_marks").select("*");
+  S.multi = !um.error;
+  const marks = S.multi ? um.data : ((await sb.from("zr_marks").select("*")).data || []);
+  S.marks = Object.fromEntries(marks.map(m => [m.event_id, m]));
+  if (S.multi) { const p = await sb.from("zr_profiles").select("*").eq("id", S.user.id).maybeSingle(); S.profile = p.data || null; }
   await loadWorld();
+  if (S.multi) await loadLists();
   if (!S.cities.some(c => c.id === S.cityId) && S.cityId !== "all") S.cityId = (S.cities.find(c => c.id === S.prefs.homeCity) || S.cities[0] || {}).id || "all";
   S.ready = true;
 }
 async function loadWorld() {
-  S.W = await MW.load(sb);
-  if (!S.W.ready) { // Taste DNA tables not created yet: fall back to ZEN RADAR's own follows/settings
-    const [f, s] = await Promise.all([sb.from("zr_follows").select("*"), sb.from("zr_settings").select("*").eq("id", "prefs").maybeSingle()]);
-    S.W.entities = (f.data || []).map(x => ({ ...x, relation: "follow", weight: 3, status: "active" }));
-    if (s.data && s.data.data) S.W.profile = Object.assign(S.W.profile, s.data.data);
+  if (S.owner) {
+    S.W = await MW.load(sb);
+    if (!S.W.ready) { const [f, s] = await Promise.all([sb.from("zr_follows").select("*"), sb.from("zr_settings").select("*").eq("id", "prefs").maybeSingle()]);
+      S.W.entities = (f.data || []).map(x => ({ ...x, relation: "follow", weight: 3, status: "active" })); if (s.data && s.data.data) S.W.profile = Object.assign(S.W.profile, s.data.data); }
+    if (!S.venueIdx.length) S.venueIdx = await window.ZRImport.venueIndex(sb).catch(() => []);
+  } else { // everyone else: taste from their profile + their own follows
+    const f = await sb.from("zr_user_follows").select("*");
+    S.W = { ready: false, profile: Object.assign(JSON.parse(JSON.stringify(MW.DEFAULT_PROFILE)), (S.profile && S.profile.prefs) || {}), entities: (f.data || []).map(x => ({ id: x.kind + x.norm, kind: x.kind, name: x.name, norm: x.norm, relation: "follow", weight: x.weight, status: "active" })), trips: [], feedback: [] };
+    if (S.profile && S.profile.home_city) S.W.profile.homeCity = S.profile.home_city;
   }
-  if (!S.venueIdx.length) S.venueIdx = await window.ZRImport.venueIndex(sb).catch(() => []);
   reindex();
 }
 function reindex() { S.idx = MW.index(S.W, { venues: S.venueIdx }); S.scored = null; }
 async function setMark(id, patch) {
-  const cur = S.marks[id] || { event_id: id, state: "", saved: false, hidden: false, classes: [], note: "", agenda_id: "" };
+  const cur = S.marks[id] || { event_id: id, state: "", saved: false, hidden: false, note: "" };
   const row = { ...cur, ...patch, updated_at: new Date().toISOString() }; S.marks[id] = row; S.scored = null; render();
-  const { error } = await sb.from("zr_marks").upsert(row); if (error) toast("Couldn't save: " + error.message);
+  const clean = S.multi ? { event_id: id, state: row.state || "", saved: !!row.saved, hidden: !!row.hidden, note: row.note || "", updated_at: row.updated_at } : row;
+  const { error } = await sb.from(S.multi ? "zr_user_marks" : "zr_marks").upsert(clean); if (error) toast("Couldn't save: " + error.message);
 }
 async function feedback(id, signal) {
   S.W.feedback.unshift({ event_id: id, signal, created_at: new Date().toISOString() }); S.scored = null;
-  if (S.W.ready) await sb.from("td_feedback").insert({ event_id: id, signal });
+  if (S.owner && S.W.ready) await sb.from("td_feedback").insert({ event_id: id, signal });
+  else if (signal === "not_my_sound" || signal === "less") setMark(id, { hidden: true });
   toast({ more: "More like this — noted", less: "Less like this — noted", great: "Loved it — noted", not_my_sound: "Not your sound — noted", too_far: "Too far — noted", too_pricey: "Too pricey — noted" }[signal] || "Noted");
 }
 const ent = (kind, name) => { const n = MW.norm(name); return S.W.entities.find(e => e.kind === kind && e.norm === n); };
@@ -82,13 +118,19 @@ const isFollowing = (kind, name) => { const e = ent(kind, name); return !!e && e
 async function follow(kind, name, opts = {}) {
   const n = MW.norm(name); if (!n) return;
   const ex = ent(kind, name);
-  if (!S.W.ready) { // legacy path
+  if (!S.owner) {
+    if (ex) { await sb.from("zr_user_follows").delete().eq("kind", kind).eq("norm", n); toast("Unfollowed " + name); }
+    else { const { error } = await sb.from("zr_user_follows").insert({ kind, name: name.trim(), norm: n, weight: opts.weight ?? 4 }); if (error) return toast(error.message); toast("Following " + name); }
+    await loadWorld(); return render();
+  }
+  if (!S.W.ready) {
     const z = await sb.from("zr_follows").select("id").eq("kind", kind).eq("norm", n).maybeSingle();
     if (z.data) await sb.from("zr_follows").delete().eq("id", z.data.id); else await sb.from("zr_follows").insert({ kind, name: name.trim(), norm: n });
     await loadWorld(); render(); return toast(z.data ? "Unfollowed " + name : "Following " + name);
   }
   if (ex && isFollowing(kind, name) && !opts.relation) {
-    const { error } = await sb.from("td_entities").update({ relation: ex.sources && ex.sources.some(s => s.source !== "manual") ? "network" : "follow", weight: ex.sources && ex.sources.some(s => s.source !== "manual") ? 2 : 0, status: ex.sources && ex.sources.some(s => s.source !== "manual") ? "active" : "muted", edited: true, updated_at: new Date().toISOString() }).eq("id", ex.id);
+    const keep = ex.sources && ex.sources.some(s => s.source !== "manual");
+    const { error } = await sb.from("td_entities").update({ relation: keep ? "network" : "follow", weight: keep ? 2 : 0, status: keep ? "active" : "muted", edited: true, updated_at: new Date().toISOString() }).eq("id", ex.id);
     if (error) return toast(error.message); toast("Unfollowed " + name);
   } else {
     const row = { kind, name: name.trim(), norm: n, relation: opts.relation || "follow", weight: opts.weight ?? 4, status: "active", edited: true, sources: [...((ex && ex.sources) || []).filter(s => s.source !== "manual"), { source: "manual", at: new Date().toISOString() }], updated_at: new Date().toISOString() };
@@ -99,9 +141,19 @@ async function follow(kind, name, opts = {}) {
 }
 async function savePrefs() {
   reindex();
+  if (!S.owner) { const { error } = await sb.from("zr_profiles").update({ prefs: S.prefs, home_city: S.prefs.homeCity || null }).eq("id", S.user.id); if (error) toast(error.message); return; }
   const q = S.W.ready ? sb.from("td_profile").upsert({ data: S.prefs, updated_at: new Date().toISOString() }, { onConflict: "owner_id" }) : sb.from("zr_settings").upsert({ id: "prefs", data: S.prefs, updated_at: new Date().toISOString() });
   const { error } = await q; if (error) toast(error.message);
 }
+
+/* ---------- shared lists ---------- */
+async function loadLists() {
+  const [l, i, m] = await Promise.all([sb.from("zr_lists").select("*").order("updated_at", { ascending: false }), sb.from("zr_list_items").select("*"), sb.from("zr_list_members").select("list_id,user_id,role")]);
+  S.lists = (l.data || []).map(x => ({ ...x, items: (i.data || []).filter(y => y.list_id === x.id), members: (m.data || []).filter(y => y.list_id === x.id) }));
+  const ids = [...new Set(S.lists.flatMap(x => [x.owner_id, ...x.members.map(y => y.user_id), ...x.items.map(y => y.added_by)]).filter(Boolean))];
+  if (ids.length) { const { data } = await sb.from("zr_profiles").select("id,display_name,handle").in("id", ids); S.people = Object.fromEntries((data || []).map(p => [p.id, p])); }
+}
+const who = id => id === (S.user && S.user.id) ? "You" : ((S.people || {})[id] || {}).display_name || "A friend";
 
 /* ---------- scoring cache ---------- */
 function scored() {
@@ -152,11 +204,16 @@ function modeList(mode) {
 
 /* ---------- routing: #/m/<mode>/<view> · #/saved · #/signals · #/sources · #/world/... ---------- */
 const MODES = Object.keys(MW.MODES), VIEWS = [["cards", "Cards"], ["month", "Month"], ["week", "Week"], ["map", "Map"]];
-const UTIL = [["saved", "Saved"], ["signals", "Signals"], ["sources", "Sources"]];
+const UTIL_ALL = [["saved", "Saved"], ["lists", "Lists"], ["signals", "Signals"], ["sources", "Sources"]];
+const OWNER_ONLY_MODES = ["circle", "industry", "travel"];
+const modesFor = () => S.owner ? MODES : MODES.filter(m => !OWNER_ONLY_MODES.includes(m));
+const utilFor = () => S.owner ? UTIL_ALL : UTIL_ALL.filter(([k]) => k === "saved" || k === "lists");
+const UTIL = UTIL_ALL;
 function route() {
   const h = location.hash.replace(/^#\/?/, "").split("/");
   if (h[0] === "m" && MODES.includes(h[1])) return { area: "radar", mode: h[1], view: VIEWS.some(v => v[0] === h[2]) ? h[2] : "cards" };
-  if (UTIL.some(u => u[0] === h[0])) return { area: h[0] };
+  if (UTIL.some(u => u[0] === h[0])) return { area: h[0], p: h[1] || "" };
+  if (h[0] === "me") return { area: "me" };
   if (h[0] === "world" || h[0] === "settings") return { area: "world", sub: h[0] === "settings" ? "profile" : h[1] || "dna", p: h[2] || "" };
   // legacy routes from V1
   const legacy = { foryou: ["foryou", "cards"], upcoming: ["explore", "cards"], weekend: ["foryou", "cards", "weekend"], new: ["foryou", "cards"], trending: ["global", "cards"], month: ["foryou", "month"], week: ["foryou", "week"], map: ["foryou", "map"], travel: ["travel", "cards"], following: null };
@@ -188,11 +245,12 @@ function drawHero() {
   const nextTrip = S.idx.trips.find(t => t.ends_on >= today);
   $("#heroEyebrow").textContent = c ? [c.region, c.country].filter(Boolean).join(" · ") + (c.tz ? " · " + new Date().toLocaleTimeString([], { timeZone: c.tz, hour: "numeric", minute: "2-digit" }) + " local" : "") : "Every city on your radar — and wherever you're headed";
   $("#heroCity").textContent = c ? c.name : "My World";
-  $("#heroStats").innerHTML = `<a href="#/m/foryou/cards"><b>${wk}</b>this week</a><a href="#/m/foryou/cards"><b>${top}</b>strong matches</a><a href="#/m/circle/cards"><b>${circ}</b>with your circle</a>${nextTrip ? `<a href="#/m/travel/cards"><b>${esc(nextTrip.city)}</b>next trip · ${esc(fmtDay(nextTrip.starts_on, { month: "short", day: "numeric" }))}</a>` : `<a href="#/world/dna"><b>${S.W.entities.length}</b>in your Taste DNA</a>`}`;
+  $("#heroStats").innerHTML = `<a href="#/m/foryou/cards"><b>${wk}</b>this week</a><a href="#/m/foryou/cards"><b>${top}</b>strong matches</a>${S.owner ? `<a href="#/m/circle/cards"><b>${circ}</b>with your circle</a>` : `<a href="#/lists"><b>${(S.lists || []).length}</b>shared lists</a>`}${nextTrip ? `<a href="#/m/travel/cards"><b>${esc(nextTrip.city)}</b>next trip · ${esc(fmtDay(nextTrip.starts_on, { month: "short", day: "numeric" }))}</a>` : S.owner ? `<a href="#/world/dna"><b>${S.W.entities.length}</b>in your Taste DNA</a>` : `<a href="#/saved"><b>${Object.values(S.marks).filter(m => m.saved || m.state === "attending").length}</b>saved & going</a>`}`;
   if (globe) globe.setMarkers([...S.cities.filter(c => c.followed), ...S.idx.trips.filter(t => t.lat != null && !t.city_id).map(t => ({ id: "trip-" + t.id, name: t.city, lat: t.lat, lng: t.lng }))].map(c => ({ id: c.id, name: c.name, lat: c.lat, lng: c.lng })));
 }
 const ASK = ["What's happening this weekend that I'd genuinely love?", "Who from my network is performing in Miami?", "What underground events am I missing?", "What could lead to new DJ bookings or collaborations?", "Where should I travel next?", "What are the most interesting experiences across my cities?", "Find my zen this week"];
-function drawAsk() { $("#askChips").innerHTML = ASK.map(q => `<button class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join(""); $$("[data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask)); }
+const ASK_PUBLIC = ["What's happening this weekend that I'd love?", "What underground events am I missing?", "Best things on tonight", "Find my zen this week", "What are the most interesting experiences across my cities?", "Festivals worth traveling for"];
+function drawAsk() { $("#askChips").innerHTML = (S.owner ? ASK : ASK_PUBLIC).map(q => `<button class="chip" data-ask="${esc(q)}">${esc(q)}</button>`).join(""); $$("[data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask)); }
 function resetFilters() { S.f = { q: "", cats: new Set(), genre: "", priceMax: "", cls: "", from: "", to: "", when: "", showPassed: false }; }
 // Rule-based concierge: understands intent, picks a mode + filters, and explains its answer. AI (if enabled) adds prose on top.
 async function ask(text) {
@@ -210,6 +268,7 @@ async function ask(text) {
   else if (/most interesting|best|top|across/.test(t)) { mode = S.cityId === "all" ? "global" : "foryou"; lead = "The strongest matches for your world"; }
   else if (!/weekend|tonight|today|week|love/.test(t)) { S.f.q = text.replace(/[?]/g, "").replace(/^(what|show|find|any)( me)?( is| are)?( there)?/i, "").trim(); mode = "explore"; lead = `Searching for “${S.f.q}”`; }
   else lead = "Picked for how deeply they match your world";
+  if (!S.owner && OWNER_ONLY_MODES.includes(mode)) { mode = mode === "travel" ? "global" : mode === "industry" ? "hidden" : "foryou"; if (mode === "foryou") lead = "Picked for your taste"; }
   location.hash = `#/m/${mode}/cards`;
   const list = mode === "travel" ? travelPlaces().slice(0, 5).map(x => x.top) : modeList(mode).slice(0, 6);
   S.concierge = { q: text, lead, mode, ids: list.map(e => e.id), ai: null };
@@ -237,10 +296,11 @@ function drawConcierge() {
 /* ---------- tabs & filters ---------- */
 function drawTabs(r) {
   const n = { saved: Object.values(S.marks).filter(m => m.saved || ["interested", "attending"].includes(m.state)).length, signals: signals().length };
-  const counts = {}; if (r.area === "radar") MODES.forEach(m => { if (m !== "explore" && m !== "global") counts[m] = modeList(m).length; });
-  $("#tabs").innerHTML = MODES.map(m => `<a href="#/m/${m}/${r.view || "cards"}" class="${r.mode === m ? "on" : ""}" title="${esc(MW.MODES[m].desc)}">${esc(MW.MODES[m].label)}${counts[m] ? `<span class="n">${counts[m]}</span>` : ""}</a>`).join("")
-    + `<span class="tsep"></span>` + UTIL.map(([k, l]) => `<a href="#/${k}" class="${r.area === k ? "on" : ""}">${l}${n[k] ? `<span class="n">${n[k]}</span>` : ""}</a>`).join("")
-    + `<a href="#/world/dna" class="world ${r.area === "world" ? "on" : ""}">✦ My World</a>`;
+  const counts = {}; if (r.area === "radar") modesFor().forEach(m => { if (m !== "explore" && m !== "global") counts[m] = modeList(m).length; });
+  $("#tabs").innerHTML = modesFor().map(m => `<a href="#/m/${m}/${r.view || "cards"}" class="${r.mode === m ? "on" : ""}" title="${esc(MW.MODES[m].desc)}">${esc(MW.MODES[m].label)}${counts[m] ? `<span class="n">${counts[m]}</span>` : ""}</a>`).join("")
+    + `<span class="tsep"></span>` + utilFor().map(([k, l]) => `<a href="#/${k}" class="${r.area === k ? "on" : ""}">${l}${n[k] ? `<span class="n">${n[k]}</span>` : ""}</a>`).join("")
+    + (S.owner ? `<a href="#/world/dna" class="world ${r.area === "world" ? "on" : ""}">✦ My World</a>` : `<a href="#/me" class="world ${r.area === "me" ? "on" : ""}">✦ Me</a>`);
+  n.lists = (S.lists || []).length;
 }
 function drawFilters(r) {
   if (r.area !== "radar") return $("#filters").innerHTML = "";
@@ -250,7 +310,7 @@ function drawFilters(r) {
     <input class="f" id="fq" placeholder="Artist, venue, promoter, keyword…" value="${esc(f.q)}">
     <select class="sel" id="fw">${[["", "Any time"], ["today", "Today"], ["weekend", "This weekend"], ["7", "Next 7 days"], ["30", "Next 30 days"], ["90", "Next 90 days"]].map(([v, l]) => `<option value="${v}" ${f.when === v ? "selected" : ""}>${l}</option>`).join("")}</select>
     <select class="sel" id="fg"><option value="">Any sound</option>${genres.map(g => `<option ${f.genre === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>
-    <select class="sel" id="fc"><option value="">Any purpose</option>${MW.CLASSES.map(c => `<option ${f.cls === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+    <select class="sel" id="fc" ${S.owner ? "" : 'hidden'}><option value="">Any purpose</option>${MW.CLASSES.map(c => `<option ${f.cls === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
     <select class="sel" id="fp"><option value="">Any price</option>${[0, 20, 40, 75, 150].map(p => `<option value="${p}" ${String(f.priceMax) === String(p) ? "selected" : ""}>${p ? "Under $" + p : "Free"}</option>`).join("")}</select>
     <label class="toggle"><input type="checkbox" id="fpass" ${f.showPassed ? "checked" : ""}> Show passed</label>
     <span class="sp"></span>${active() ? `<button class="btn sm" id="fclear">Clear</button>` : ""}`;
@@ -278,13 +338,15 @@ function card(e) {
       <div class="meta">${[e.local_time && !e.all_day ? fmtTime(e.local_time) : "", esc(e.venue_name), esc(price(e))].filter(Boolean).join('<span class="dot">•</span>')}</div>
       ${(e.artists || []).length ? `<div class="meta" style="color:#cfcdc6">${esc(e.artists.slice(0, 4).join(", "))}${e.artists.length > 4 ? " +" + (e.artists.length - 4) : ""}</div>` : ""}
       <div class="why">${esc(MW.why(r))}</div>
-      <div class="acts"><button class="act ${m.saved ? "on" : ""}" data-save="${esc(e.id)}" title="Save to watchlist">${m.saved ? "♥ Saved" : "♡ Save"}</button><button class="act ${m.state === "interested" ? "on" : ""}" data-st="interested:${esc(e.id)}">Interested</button><button class="act ${m.state === "attending" ? "on" : ""}" data-st="attending:${esc(e.id)}">Going</button><button class="act no ${m.state === "not_interested" ? "on" : ""}" data-st="not_interested:${esc(e.id)}" title="Not for me — teaches the radar">✕</button></div></div></article>`;
+      <div class="acts"><button class="act ${m.saved ? "on" : ""}" data-save="${esc(e.id)}" title="Save to watchlist">${m.saved ? "♥ Saved" : "♡ Save"}</button>${S.multi ? `<button class="act ${m.state === "attending" ? "on" : ""}" data-st="attending:${esc(e.id)}">Going</button><button class="act ${(S.lists || []).some(l => l.items.some(i => i.event_id === e.id)) ? "on" : ""}" data-list="${esc(e.id)}" title="Add to a shared list">＋ List</button>` : `<button class="act ${m.state === "interested" ? "on" : ""}" data-st="interested:${esc(e.id)}">Interested</button><button class="act ${m.state === "attending" ? "on" : ""}" data-st="attending:${esc(e.id)}">Going</button>`}<button class="act no ${m.state === "not_interested" ? "on" : ""}" data-st="not_interested:${esc(e.id)}" title="Not for me — teaches the radar">✕</button></div></div></article>`;
 }
 function wire() {
   $$("[data-open]").forEach(el => el.onclick = ev => { if (ev.target.closest("button")) return; openEvent(el.dataset.open); });
   $$("[data-save]").forEach(b => b.onclick = () => { const m = S.marks[b.dataset.save] || {}; setMark(b.dataset.save, { saved: !m.saved }); });
   $$("[data-st]").forEach(b => b.onclick = () => { const [st, id] = b.dataset.st.split(/:(.+)/); const m = S.marks[id] || {}; setMark(id, { state: m.state === st ? "" : st }); });
   $$("[data-ev]").forEach(b => b.onclick = ev => { ev.preventDefault(); openEvent(b.dataset.ev); });
+  $$("[data-list]").forEach(b => b.onclick = () => addToListModal(b.dataset.list));
+  $$("[data-fol]").forEach(b => { if (!b.closest("#drawerIn") && !b.onclick) b.onclick = async ev => { ev.stopPropagation(); const [k, n] = b.dataset.fol.split(/\|(.+)/); await follow(k, n); }; });
 }
 const grid = list => `<div class="grid">${list.map(card).join("")}</div>`;
 function byDay(list, empty) {
@@ -295,7 +357,7 @@ function byDay(list, empty) {
 function emptyState(title, sub) {
   const ok = S.sources.filter(s => s.enabled && s.status === "ok").length;
   return `<div class="empty"><h3>${esc(title)}</h3><div>${sub || (S.events.length ? "Nothing matches right now — loosen a filter, switch mode or scan another city." : ok ? "Your sources ran but returned nothing for this view yet." : "No live sources yet. Connect one and the radar fills itself — every event comes from a real listing.")}</div>
-    <div class="row" style="justify-content:center;margin-top:12px"><a class="btn gold" href="#/sources">Manage sources</a><a class="btn" href="#/world/connections">Connect your world</a>${active() ? `<button class="btn" data-clear>Clear filters</button>` : ""}</div></div>`;
+    <div class="row" style="justify-content:center;margin-top:12px">${S.owner ? `<a class="btn gold" href="#/sources">Manage sources</a><a class="btn" href="#/world/connections">Connect your world</a>` : `<a class="btn gold" href="#/m/global/cards">See the Global Radar</a>`}${active() ? `<button class="btn" data-clear>Clear filters</button>` : ""}</div></div>`;
 }
 
 /* ---------- radar views (mode × view) ---------- */
@@ -385,7 +447,7 @@ function vSignals() {
   if (!L.length) return emptyState("No signals right now", "Signals light up when something on your list changes, someone you follow announces a date, tickets drop, or a strong opportunity appears.");
   return groups.map(([k, t]) => { const l = L.filter(x => x.k === k); return l.length ? `<div class="panel"><h3>${t}</h3>${l.map(x => `<div class="env" style="cursor:pointer" data-ev="${esc(x.e.id)}"><span><b>${esc(x.e.title)}</b><br><span class="meta">${esc(fmtDay(x.e.local_date, { weekday: "short", month: "short", day: "numeric" }))} · ${esc(x.e.venue_name)} · ${esc((city(x.e.city_id) || {}).name || x.e.locality || "")}</span></span><span class="st ${k === "change" ? "needs_url" : "ok"}">${esc(x.t)}</span></div>`).join("")}</div>` : ""; }).join("");
 }
-const KIND_LABEL = { ticketmaster: "Ticketmaster API", bandsintown: "Bandsintown API", ics: "Calendar feed (.ics)", jsonld: "Official page (schema.org)", eventbrite: "Eventbrite organizer", partner: "Platform", manual: "Manual" };
+const KIND_LABEL = { ticketmaster: "Ticketmaster API", seatgeek: "SeatGeek API", bandsintown: "Bandsintown API", ics: "Calendar feed (.ics)", jsonld: "Official page (schema.org)", eventbrite: "Eventbrite organizer", partner: "Platform", manual: "Manual" };
 function vSources() {
   const scope = S.cityId === "all" ? S.sources : S.sources.filter(s => !s.city_id || s.city_id === S.cityId);
   const live = scope.filter(s => s.kind !== "partner"), partners = S.sources.filter(s => s.kind === "partner");
@@ -404,12 +466,16 @@ function vSources() {
 function renderMain() {
   const r = route();
   if (r.area === "world") { $("#main").innerHTML = window.ZRWorld ? window.ZRWorld.view(r) : ""; window.ZRWorld && window.ZRWorld.wire(r); wire(); return; }
+  if (!S.owner && ["world", "sources", "signals"].includes(r.area)) { location.hash = "#/m/foryou/cards"; return; }
+  if (!S.owner && r.area === "radar" && OWNER_ONLY_MODES.includes(r.mode)) { location.hash = "#/m/foryou/" + r.view; return; }
+  if (r.area === "me") { $("#main").innerHTML = vMe(); wire(); wireMe(); return; }
+  if (r.area === "lists") { $("#main").innerHTML = vLists(); wire(); wireLists(); return; }
   const V = { saved: vSaved, signals: vSignals, sources: vSources };
   $("#main").innerHTML = r.area === "radar" ? vMode(r) : V[r.area]();
   wire(); wireView(r);
   if (r.area === "radar" && r.view === "map") drawMap(modeList(r.mode)); else if (map) { map.remove(); map = null; }
 }
-function render() { if (!S.ready) return; const r = route(); drawCities(); drawHero(); drawTabs(r); drawFilters(r); drawConcierge(); renderMain(); const run = S.runs[0]; $("#footStatus").textContent = run ? "Sources refreshed " + ago(run.finished_at || run.started_at) : ""; }
+function render() { if (!S.ready) return; const ft = document.querySelector(".foot span"); if (ft && !S.owner) ft.textContent = "ZEN RADAR · events from official event sites"; const r = route(); drawCities(); drawHero(); drawTabs(r); drawFilters(r); drawConcierge(); renderMain(); const run = S.runs[0]; $("#footStatus").textContent = run ? "Sources refreshed " + ago(run.finished_at || run.started_at) : ""; }
 function wireView(r) {
   $$("[data-clear]").forEach(b => b.onclick = () => { resetFilters(); render(); });
   $$("[data-mnav]").forEach(b => b.onclick = () => { const n = +b.dataset.mnav; if (!n) S.monthCur = todayIn(tzNow()).slice(0, 7); else { const [y, m] = S.monthCur.split("-").map(Number); S.monthCur = ymd(new Date(y, m - 1 + n, 1)).slice(0, 7); } renderMain(); });
@@ -447,11 +513,11 @@ function openEvent(id) {
     ${e.status !== "scheduled" ? `<div class="changes">Status: ${esc(e.status)}${e.status === "unlisted" ? " — the source stopped listing it; check before you go." : ""}</div>` : ""}
     ${(e.changes || []).slice(-4).map(x => `<div class="changes">${esc(ago(x.at))}: ${esc(x.field.replace("_", " "))} ${esc(String(x.from).slice(0, 40))} → ${esc(String(x.to).slice(0, 40))}</div>`).join("")}</div></div>
   <div class="sec"><h4>Your move</h4><div class="acts">${[["interested", "Interested"], ["attending", "Going"], ["not_interested", "Not for me"]].map(([k, l]) => `<button class="act ${m.state === k ? "on" : ""}" data-dst="${k}">${l}</button>`).join("")}<button class="act ${m.saved ? "on" : ""}" data-dsave>${m.saved ? "♥ Saved" : "♡ Save"}</button><button class="act ${m.hidden ? "on" : ""}" data-dhide title="Hide from recommendations">Hide</button></div></div>
-  <div class="sec"><h4>Why I'd go</h4><div class="people">${MW.CLASSES.map(k => `<button class="chip ${mine.includes(k) ? "on" : ""}" data-cls="${esc(k)}" style="${!mine.length && sugg.includes(k) ? "border-style:dashed;color:var(--gold2)" : ""}">${esc(k)}</button>`).join("")}</div><div class="meta" style="font-size:12px;margin-top:6px">${mine.length ? "Your classification." : "Dashed = suggested from your world. Tap to set your own."}</div></div>
+  ${!S.owner ? "" : `<div class="sec"><h4>Why I'd go</h4><div class="people">${MW.CLASSES.map(k => `<button class="chip ${mine.includes(k) ? "on" : ""}" data-cls="${esc(k)}" style="${!mine.length && sugg.includes(k) ? "border-style:dashed;color:var(--gold2)" : ""}">${esc(k)}</button>`).join("")}</div><div class="meta" style="font-size:12px;margin-top:6px">${mine.length ? "Your classification." : "Dashed = suggested from your world. Tap to set your own."}</div></div>`}
   ${(e.artists || []).length ? `<div class="sec"><h4>Artists</h4><div class="people">${ppl(e.artists, "artist")}</div></div>` : ""}
   <div class="sec"><h4>Venue & organizers</h4><div class="people">${e.venue_name ? ppl([e.venue_name], "venue") : ""}${ppl(e.organizers, "promoter")}</div></div>
   ${e.description ? `<div class="sec"><h4>About</h4><div class="desc">${esc(e.description)}</div></div>` : ""}
-  <div class="sec"><h4>Take it further</h4><div class="row"><a class="btn" target="_blank" rel="noopener" href="${esc(gcalLink(e))}">Google Calendar ↗</a><button class="btn" data-ics>Download .ics</button><button class="btn gold" data-zw>${m.agenda_id ? "✓ In ZENTE'S WORLD" : "Add to ZENTE'S WORLD"}</button></div>
+  <div class="sec"><h4>Take it further</h4><div class="row"><a class="btn" target="_blank" rel="noopener" href="${esc(gcalLink(e))}">Google Calendar ↗</a><button class="btn" data-ics>Download .ics</button>${S.multi ? `<button class="btn gold" data-dlist>＋ Add to a list</button>` : ""}${S.owner ? `<button class="btn ${S.multi ? "" : "gold"}" data-zw>${m.agenda_id ? "✓ In ZENTE'S WORLD" : "Add to ZENTE'S WORLD"}</button>` : ""}</div>
     <textarea class="f" id="dNote" placeholder="Private note — who to meet, set times, travel ideas…" style="width:100%;margin-top:10px;min-height:70px">${esc(m.note || "")}</textarea></div>
   ${similar.length ? `<div class="sec"><h4>More like this</h4>${similar.map(x => `<div class="env" style="cursor:pointer" data-ev="${esc(x.id)}"><span>${esc(x.title)}<br><span class="meta">${esc(fmtDay(x.local_date, { weekday: "short", month: "short", day: "numeric" }))} · ${esc(x.venue_name)}</span></span><span class="st ok">${sc(x).score}%</span></div>`).join("")}</div>` : ""}
   </div>`;
@@ -466,7 +532,8 @@ function openEvent(id) {
   $$("#drawerIn [data-fol]").forEach(b => b.onclick = async () => { const [k, n] = b.dataset.fol.split(/\|(.+)/); await follow(k, n); re(); });
   $$("#drawerIn [data-ev]").forEach(b => b.onclick = () => openEvent(b.dataset.ev));
   $("#drawerIn [data-ics]").onclick = () => downloadIcs(e);
-  $("#drawerIn [data-zw]").onclick = () => zwModal(e);
+  if ($("#drawerIn [data-zw]")) $("#drawerIn [data-zw]").onclick = () => zwModal(e);
+  if ($("#drawerIn [data-dlist]")) $("#drawerIn [data-dlist]").onclick = () => addToListModal(e.id);
   $("#dNote").onchange = ev => setMark(id, { note: ev.target.value });
 }
 window.ZR.openEvent = id => openEvent(id);
@@ -516,10 +583,11 @@ function cityModal() {
   });
 }
 async function addCity(r) {
+  if (!S.owner) { try { const j = await api("/api/city", { name: r.name, region: r.admin1 || "", country: r.country || "", lat: r.latitude, lng: r.longitude, tz: r.timezone || "UTC" }); closeModal(); await load(); setCity(j.id); toast(`${r.name} is on the radar — events arrive in a minute`); } catch (e) { toast(e.message); } return; }
   let id = MW.norm(r.name).replace(/ /g, "-"); if (S.cities.some(c => c.id === id)) id += "-" + MW.norm(r.country_code || r.country || "x").replace(/ /g, "");
   const row = { id, name: r.name, region: r.admin1 || "", country: r.country || "", lat: r.latitude, lng: r.longitude, tz: r.timezone || "UTC", followed: true, sort: 100 + S.cities.length };
   const { error } = await sb.from("zr_cities").insert(row); if (error) return toast(error.message);
-  await sb.from("zr_sources").insert({ city_id: id, name: "Ticketmaster · " + r.name, kind: "ticketmaster", official: true, enabled: true, status: "idle", config: { radius_miles: 30 } });
+  await sb.from("zr_sources").insert([{ city_id: id, name: "Ticketmaster · " + r.name, kind: "ticketmaster", official: true, enabled: true, status: "idle", config: { radius_miles: 30 } }, { city_id: id, name: "SeatGeek · " + r.name, kind: "seatgeek", official: true, enabled: true, status: "idle", config: { radius_miles: 30 } }]);
   closeModal(); await load(); setCity(id); toast(r.name + " is on your radar"); refresh({ cityId: id, quiet: true });
 }
 function sourceModal(s) {
@@ -598,11 +666,109 @@ function maybeAutoRefresh() {
 }
 
 
+
+/* ---------- shared lists UI ---------- */
+function vLists() {
+  const r = route();
+  if (!S.multi) return emptyState("Shared lists are almost here", "They switch on with the public version of ZEN RADAR.");
+  if (r.p) return vList(r.p);
+  const L = S.lists || [];
+  return `<div class="row spread" style="margin-bottom:14px"><div><h2 class="vt">Lists</h2><p class="meta">Plan nights out with your crew — share a link, everyone adds and votes.</p></div><button class="btn gold" id="newList">＋ New list</button></div>
+    ${L.length ? `<div class="lists">${L.map(l => { const evs = l.items.map(i => S.events.find(e => e.id === i.event_id)).filter(Boolean); const img = evs.map(e => url(e.image_url)).find(Boolean);
+      return `<a class="listcard" href="#/lists/${l.id}">${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}<div><span class="emo">${esc(l.emoji || "✦")}</span><b>${esc(l.title)}</b><small>${evs.length} event${evs.length === 1 ? "" : "s"} · ${l.members.length + 1} ${l.members.length ? "people" : "person"}${l.city_id ? " · " + esc((city(l.city_id) || {}).name || "") : ""}</small></div></a>`; }).join("")}</div>`
+      : `<div class="empty"><h3>No lists yet</h3><div>Make one for this weekend, a trip, or a festival — then send the link to your friends.</div><div class="row" style="justify-content:center;margin-top:12px"><button class="btn gold" data-newlist>＋ New list</button></div></div>`}`;
+}
+function vList(id) {
+  const l = (S.lists || []).find(x => x.id === id); if (!l) return emptyState("List not found", "It may have been deleted, or you're not a member.");
+  const items = l.items.map(i => ({ i, e: S.events.find(e => e.id === i.event_id) })).filter(x => x.e).sort((a, b) => (b.i.votes || []).length - (a.i.votes || []).length || a.e.starts_at.localeCompare(b.e.starts_at));
+  const mine = l.owner_id === S.user.id, link = location.origin + "/?join=" + l.share_code;
+  return `<div class="row spread" style="margin-bottom:14px"><div><a class="meta" href="#/lists">← Lists</a><h2 class="vt">${esc(l.emoji || "✦")} ${esc(l.title)}</h2><p class="meta">${[who(l.owner_id), ...l.members.filter(m => m.user_id !== l.owner_id).map(m => who(m.user_id))].map(esc).join(" · ")}</p></div>
+    <div class="row">${l.visibility === "link" ? `<button class="btn gold" id="shareList">Share invite link</button>` : ""}${mine ? `<button class="btn" id="delList">Delete</button>` : `<button class="btn" id="leaveList">Leave</button>`}</div></div>
+    ${items.length ? `<div class="litems">${items.map(({ i, e }) => { const v = i.votes || [], me = v.includes(S.user.id);
+      return `<div class="litem"><div class="li-main" data-ev="${esc(e.id)}"><div class="datebadge sm"><small>${new Date(e.local_date + "T12:00").toLocaleDateString(undefined, { weekday: "short" })}</small><b>${Number(e.local_date.slice(8))}</b><small>${new Date(e.local_date + "T12:00").toLocaleDateString(undefined, { month: "short" })}</small></div><div><b>${esc(e.title)}</b><small>${esc([fmtTime(e.local_time), e.venue_name, (city(e.city_id) || {}).name, price(e)].filter(Boolean).join(" · "))}</small><small class="by">added by ${esc(who(i.added_by))}</small></div></div>
+        <div class="row"><button class="vote ${me ? "on" : ""}" data-vote="${esc(e.id)}">▲ ${v.length}</button><button class="icon sm" data-unlist="${esc(e.id)}" title="Remove">✕</button></div></div>`; }).join("")}</div>`
+      : `<div class="empty"><h3>Empty list</h3><div>Tap <b>＋ List</b> on any event to add it here.</div></div>`}
+    <input type="hidden" id="shareLink" value="${esc(link)}">`;
+}
+function wireLists() {
+  $$("#newList,[data-newlist]").forEach(b => b.onclick = () => newListModal());
+  const r = route(), l = r.p && (S.lists || []).find(x => x.id === r.p);
+  if ($("#shareList")) $("#shareList").onclick = async () => { const link = $("#shareLink").value;
+    if (navigator.share) { try { await navigator.share({ title: l.title + " · ZEN RADAR", text: "Join my list on ZEN RADAR", url: link }); return; } catch (_) {} }
+    try { await navigator.clipboard.writeText(link); toast("Invite link copied"); } catch (_) { prompt("Copy this invite link", link); } };
+  if ($("#delList")) $("#delList").onclick = async () => { if (!confirm(`Delete “${l.title}” for everyone? This can't be undone.`)) return; await sb.from("zr_lists").delete().eq("id", l.id); await loadLists(); location.hash = "#/lists"; };
+  if ($("#leaveList")) $("#leaveList").onclick = async () => { await sb.from("zr_list_members").delete().eq("list_id", l.id).eq("user_id", S.user.id); await loadLists(); location.hash = "#/lists"; };
+  $$("[data-vote]").forEach(b => b.onclick = async () => { const { error } = await sb.rpc("zr_vote", { l: l.id, e: b.dataset.vote }); if (error) return toast(error.message); await loadLists(); renderMain(); });
+  $$("[data-unlist]").forEach(b => b.onclick = async () => { await sb.from("zr_list_items").delete().eq("list_id", l.id).eq("event_id", b.dataset.unlist); await loadLists(); renderMain(); });
+}
+function newListModal(addEventId) {
+  modal(`<h3>New list</h3><label>Name</label><input class="f" id="lt" placeholder="Austin this weekend, Miami Music Week, Tulum trip…">
+    <div class="g2"><div><label>Emoji</label><input class="f" id="le" value="✦" maxlength="4"></div><div><label>City</label><select class="sel" id="lc"><option value="">Any</option>${S.cities.map(c => `<option value="${esc(c.id)}" ${S.cityId === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div></div>
+    <label class="toggle" style="margin-top:12px"><input type="checkbox" id="lv" checked> Anyone with the invite link can join</label>
+    <div class="foot"><button class="btn" data-x>Cancel</button><button class="btn solid" id="lgo2">Create</button></div>`, () => {
+    $("#lgo2").onclick = async () => { const title = $("#lt").value.trim(); if (!title) return toast("Give it a name");
+      const { data, error } = await sb.from("zr_lists").insert({ title, emoji: $("#le").value.trim() || "✦", city_id: $("#lc").value || null, visibility: $("#lv").checked ? "link" : "private" }).select().single();
+      if (error) return toast(error.message);
+      if (addEventId) await sb.from("zr_list_items").insert({ list_id: data.id, event_id: addEventId });
+      closeModal(); await loadLists(); toast(addEventId ? `Added to “${title}”` : "List created"); location.hash = "#/lists/" + data.id; };
+  });
+}
+function addToListModal(eventId) {
+  if (!S.multi) return toast("Lists switch on with the public version");
+  const L = S.lists || [];
+  modal(`<h3>Add to a list</h3>${L.map(l => { const has = l.items.some(i => i.event_id === eventId); return `<button class="env pick" data-addl="${l.id}" ${has ? "disabled" : ""}><span>${esc(l.emoji || "✦")} <b>${esc(l.title)}</b> <span class="meta">${l.items.length} events</span></span><span class="st ${has ? "ok" : ""}">${has ? "added" : "add"}</span></button>`; }).join("") || `<p class="meta">No lists yet.</p>`}
+    <div class="foot"><button class="btn" data-x>Close</button><button class="btn solid" id="nl">＋ New list</button></div>`, () => {
+    $$("[data-addl]").forEach(b => b.onclick = async () => { const { error } = await sb.from("zr_list_items").insert({ list_id: b.dataset.addl, event_id: eventId }); if (error) return toast(error.message); await loadLists(); closeModal(); toast("Added to list"); renderMain(); });
+    $("#nl").onclick = () => newListModal(eventId);
+  });
+}
+async function joinFromLink(code) {
+  const { data, error } = await sb.rpc("zr_join_list", { code });
+  if (error) return toast("Couldn't join: " + error.message);
+  await loadLists(); toast("You joined the list ✦"); location.hash = "#/lists/" + data;
+}
+
+/* ---------- my profile (everyone except the owner, who has MY WORLD) ---------- */
+function vMe() {
+  const P = S.prefs, sl = (grp, k, v) => `<div class="slider"><span>${esc(k)}</span><input type="range" min="0" max="5" step="1" value="${v}" data-pref="${grp}|${esc(k)}"><b>${v}</b></div>`;
+  return `<div class="cols2"><div class="panel"><h3>${esc((S.profile && S.profile.display_name) || "Your radar")}</h3><p class="sub">${esc((S.user && S.user.email) || "")}</p>
+      <label class="meta">Home city</label><select class="sel" id="homeCity" style="width:100%;margin:4px 0 12px">${S.cities.map(c => `<option value="${esc(c.id)}" ${P.homeCity === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+      <label class="meta">Artists & venues you follow</label><div class="people" style="margin:6px 0 12px">${S.W.entities.map(e => `<span class="person">${esc(e.name)}<button class="on" data-fol="${esc(e.kind)}|${esc(e.name)}">Following</button></span>`).join("") || `<span class="meta">Follow artists and venues from any event.</span>`}</div>
+      <button class="btn" id="signOut">Sign out</button></div>
+    <div><div class="panel"><h3>Your vibe</h3>${Object.entries(P.weights).map(([k, v]) => sl("weights", k, v)).join("")}</div><div class="panel"><h3>Your sound</h3>${Object.entries(P.genres).map(([k, v]) => sl("genres", k, v)).join("")}</div></div></div>`;
+}
+function wireMe() {
+  $$("[data-pref]").forEach(i => i.oninput = () => { const [g, k] = i.dataset.pref.split("|"); S.prefs[g][k] = +i.value; i.nextElementSibling.textContent = i.value; clearTimeout(i._t); i._t = setTimeout(savePrefs, 400); });
+  if ($("#homeCity")) $("#homeCity").onchange = e => { S.prefs.homeCity = e.target.value; savePrefs(); };
+  if ($("#signOut")) $("#signOut").onclick = async () => { await sb.auth.signOut(); location.href = "/"; };
+}
+const VIBES = [["Underground Electronic", "Underground & club nights"], ["Festivals", "Festivals"], ["Concerts", "Concerts"], ["Immersive Art", "Immersive art"], ["Wellness & Conscious", "Wellness & conscious"], ["Art & Culture", "Art & culture"], ["Pop-ups & Secret", "Pop-ups & secret parties"], ["Creative Community", "Creative community"], ["Nightlife & Openings", "New spots & nightlife"], ["Tech & AI", "Tech & AI"]];
+function onboard() {
+  const pick = new Set(["Underground Electronic", "Festivals", "Immersive Art"]), sounds = new Set();
+  modal(`<h3>Tune your radar</h3><p class="meta">Two taps and it starts ranking for you. Change it anytime.</p>
+    <label>Your city</label><select class="sel" id="oc">${S.cities.map(c => `<option value="${esc(c.id)}" ${S.cityId === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+    <label>What do you love?</label><div class="people">${VIBES.map(([k, l]) => `<button class="chip ${pick.has(k) ? "on" : ""}" data-v="${esc(k)}">${esc(l)}</button>`).join("")}</div>
+    <label>Your sound</label><div class="people">${Object.keys(MW.DEFAULT_PROFILE.genres).concat(["Hip-Hop", "Indie", "Jazz", "Latin"]).map(g => `<button class="chip" data-g="${esc(g)}">${esc(g)}</button>`).join("")}</div>
+    <div class="foot"><button class="btn solid" id="ogo">Start exploring</button></div>`, () => {
+    $$("[data-v]").forEach(b => b.onclick = () => { const k = b.dataset.v; pick.has(k) ? pick.delete(k) : pick.add(k); b.classList.toggle("on"); });
+    $$("[data-g]").forEach(b => b.onclick = () => { const k = b.dataset.g; sounds.has(k) ? sounds.delete(k) : sounds.add(k); b.classList.toggle("on"); });
+    $("#ogo").onclick = async () => {
+      Object.keys(S.prefs.weights).forEach(k => S.prefs.weights[k] = pick.has(k) ? 5 : 2);
+      Object.keys(S.prefs.genres).forEach(k => S.prefs.genres[k] = sounds.size ? (sounds.has(k) ? 5 : 1) : S.prefs.genres[k]); sounds.forEach(g => S.prefs.genres[g] = 5);
+      S.prefs.homeCity = $("#oc").value; S.cityId = S.prefs.homeCity; localStorage.setItem("zrCity", S.cityId);
+      await sb.from("zr_profiles").update({ prefs: S.prefs, home_city: S.prefs.homeCity, onboarded: true }).eq("id", S.user.id);
+      if (S.profile) S.profile.onboarded = true; closeModal(); reindex(); render(); if (globe && curCity()) globe.focus(curCity());
+    };
+  });
+}
+
 /* ---------- boot ---------- */
 async function boot() {
   try { await load(); }
   catch (e) { $("#main").innerHTML = `<div class="empty"><h3>The radar isn't wired up yet</h3><div>${/zr_|relation|does not exist|schema cache/i.test(e.message || "") ? "The ZEN RADAR tables haven't been created in the database yet." : esc(e.message || e)}</div></div>`; return; }
   globe = window.ZRGlobe ? window.ZRGlobe($("#globe")) : null;
+  document.body.classList.toggle("is-owner", !!S.owner);
+  const me = document.querySelector('a.icon[href="#/world/dna"]'); if (me && !S.owner) { me.href = "#/me"; me.title = "Your profile"; }
   if (!location.hash || location.hash === "#") history.replaceState(null, "", location.pathname + location.search + "#/m/foryou/cards");
   drawAsk(); render(); if (globe && curCity()) globe.focus(curCity());
   $("#askForm").onsubmit = ev => { ev.preventDefault(); const v = $("#askIn").value.trim(); if (v) ask(v); };
@@ -621,9 +787,12 @@ async function boot() {
     history.replaceState(null, "", location.pathname + location.hash);
     addModal(); if (link) { $("#lu").value = link; $("#lgo").click(); }
   }
-  if (!S.W.ready) toast("Taste DNA tables aren't set up yet — My World is read-only until they are.");
-  maybeAutoRefresh();
+  if (S.owner && !S.W.ready) toast("Taste DNA tables aren't set up yet — My World is read-only until they are.");
+  if (qs.get("join")) { history.replaceState(null, "", location.pathname + "#/lists"); if (S.multi) joinFromLink(qs.get("join")); }
+  else if (S.multi && !S.owner && S.profile && !S.profile.onboarded) onboard();
+  if (S.owner) maybeAutoRefresh();
   setInterval(() => drawHero(), 60e3);
 }
-sb.auth.getSession().then(async ({ data }) => { if (data.session && await ownerOk()) boot(); else gate(); });
+sb.auth.getSession().then(async ({ data }) => { if (data.session) boot(); else gate(); });
+sb.auth.onAuthStateChange((ev, session) => { if (ev === "SIGNED_IN" && session && !S.ready && document.getElementById("gate")) { document.getElementById("gate").remove(); boot(); } });
 })();
