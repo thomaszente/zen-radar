@@ -8,6 +8,21 @@ Personal cultural-discovery engine for ZENTE'S WORLD. Standalone app (own repo, 
 - **Aggregation** (`api/_lib/`): adapters for Ticketmaster Discovery, Bandsintown (followed artists, worldwide), iCal feeds (venues, Luma, Meetup, Google), schema.org Event pages (official venue/promoter pages) and Eventbrite organizers. Normalize → dedupe across sources → flag newly announced, changed, cancelled, or no-longer-listed events.
 - **No fabrication**: no events are seeded. Official sources mark events *verified*; pasted/hand-entered ones say *needs confirmation* until an official source lists them.
 
+## MY WORLD / TASTE DNA (shared intelligence layer)
+`sdk/myworld.js` + `td_*` tables (`supabase/migrations/002_taste_dna.sql`). One private model of Thomas's world — artists, genres, labels, venues, promoters, brands, festivals, communities, people & relationships, cities, interests, goals, past experiences, trips, feedback — that any ZENTE'S WORLD app can load with the same login:
+```html
+<script src="https://zenradar.vercel.app/sdk/myworld.js"></script>
+const W = await MyWorld.load(supabase); const idx = MyWorld.index(W);
+MyWorld.score(event, idx) // {score, contributions[], reasons, circle, industry, trip, gem}
+```
+Tenant-ready: every row is `owner_id = auth.uid()`; today RLS also requires `is_owner()` — drop that clause to open it to other users.
+
+**Connections Center** (`app/world.js`, `app/importers.js`, `api/connect/*`): ZENTE'S WORLD (Rolodex, labels, ZENTI BOOKING gigs/targets, ZEN ATLAS venues, goals, email contacts) · ZEN SCOUT (sign-in, scene map) · Spotify OAuth (`SPOTIFY_CLIENT_ID/SECRET`, tokens AES-GCM encrypted with `TD_SECRET`/`CRON_SECRET`) · Spotify/Instagram/LinkedIn data-export files · Google Calendar trip detection & Gmail ticket history (headers only, via ZENTE'S WORLD's existing Google link) · WhatsApp chat exports · CSV / pasted lists (SoundCloud, RA, Bandsintown).
+
+**Discovery modes:** For You, My Circle, Industry Radar, Hidden Gems, Find My Zen, Travel Mode, Explore Everything, Global Radar — each in Cards / Month / Week / Map. Every score is a sum of labelled contributions shown in the event drawer; feedback (`td_feedback`) and marks feed back into ranking.
+
+**Concierge:** rule-based intent → mode + filters, always on. `POST /api/ask` adds an AI answer only when `ZR_AI=on` (Vercel AI Gateway, paid; it only sees real shortlisted events and must cite their ids).
+
 ## Endpoints (owner-only, Supabase bearer token; ownership = `public.is_owner()`)
 | Path | Purpose |
 |---|---|
@@ -16,6 +31,9 @@ Personal cultural-discovery engine for ZENTE'S WORLD. Standalone app (own repo, 
 | `POST /api/ingest` | add pasted/manual events |
 | `GET /api/config` | which integrations are configured |
 | `GET /api/cron` | daily refresh (Vercel Cron) |
+| `POST /api/connect/spotify` | `start` · `exchange` · `sync` · `disconnect` |
+| `POST /api/connect/google` | `status` · `trips` · `tickets` |
+| `POST /api/ask` | optional AI concierge |
 
 ## Configuration (Vercel → Environment Variables)
 `TICKETMASTER_API_KEY`, `BANDSINTOWN_APP_ID`, `EVENTBRITE_TOKEN` (optional), `SUPABASE_SERVICE_ROLE_KEY` + `CRON_SECRET` (daily unattended refresh), `RADAR_CONTACT` (optional contact for the fetch user-agent).

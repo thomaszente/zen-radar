@@ -27,7 +27,11 @@ export async function ownerClient(req) {
   const auth = req.headers.authorization || "";
   if (!auth.startsWith("Bearer ")) return null;
   const db = client(auth.slice(7));
-  try { return (await db.rpc("is_owner")) === true ? db : null; } catch { return null; }
+  try {
+    if ((await db.rpc("is_owner")) !== true) return null;
+    const u = await fetch(`${SB_URL}/auth/v1/user`, { headers: { apikey: SB_KEY, Authorization: auth } }).then(r => r.json());
+    db.uid = u && u.id; db.token = auth.slice(7); return db;
+  } catch { return null; }
 }
 export function serviceClient() {
   const k = process.env.SUPABASE_SERVICE_ROLE_KEY; if (!k) return null;

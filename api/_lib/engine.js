@@ -2,9 +2,15 @@
 import { ADAPTERS, ENV_FOR } from "./adapters.js";
 import { toEvent, mergeEvent, markMisses, sameEvent, localParts } from "./normalize.js";
 
+// Artists that matter to Thomas: Taste DNA (favorites, follows, friends, collaborators) + legacy ZEN RADAR follows.
+async function loadFollows(db) {
+  const td = await db.select("td_entities", "select=kind,name,relation,weight&kind=eq.artist&status=eq.active&weight=gte.3&relation=in.(favorite,follow,friend,collaborator)&order=weight.desc&limit=150").catch(() => []);
+  const zr = await db.select("zr_follows", "select=kind,name").catch(() => []);
+  const seen = new Set(); return [...td, ...zr].filter(f => { const k = f.kind + "|" + f.name.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
 export async function runRefresh(db, { cityId, sourceId, trigger = "manual" } = {}) {
   const now = new Date().toISOString();
-  const [cities, sources, follows] = await Promise.all([db.select("zr_cities", "select=*"), db.select("zr_sources", "select=*&enabled=eq.true"), db.select("zr_follows", "select=*")]);
+  const [cities, sources, follows] = await Promise.all([db.select("zr_cities", "select=*"), db.select("zr_sources", "select=*&enabled=eq.true"), loadFollows(db)]);
   const runnable = sources.filter(s => ADAPTERS[s.kind] && (!sourceId || s.id === sourceId) && (!cityId || !s.city_id || s.city_id === cityId));
   const results = [], incoming = [];
 

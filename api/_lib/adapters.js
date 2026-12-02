@@ -53,7 +53,7 @@ export function tmEvent(e, city) {
 /* ---------- Bandsintown (official artist API, per followed artist) ---------- */
 export async function bandsintown(source, _city, ctx) {
   const id = need("BANDSINTOWN_APP_ID");
-  const artists = (ctx.follows || []).filter(f => f.kind === "artist").slice(0, 60), out = [];
+  const artists = (ctx.follows || []).filter(f => f.kind === "artist").slice(0, 120), out = [];
   if (!artists.length) return out;
   await Promise.all(artists.map(async a => {
     try {

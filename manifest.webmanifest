@@ -1,0 +1,10 @@
+{
+  "name": "ZEN RADAR — Discover Your World",
+  "short_name": "ZEN RADAR",
+  "start_url": "/#/m/foryou/cards",
+  "display": "standalone",
+  "background_color": "#06070b",
+  "theme_color": "#06070b",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }],
+  "share_target": { "action": "/", "method": "GET", "params": { "title": "title", "text": "text", "url": "url" } }
+}

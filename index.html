@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#06070b">
+<link rel="manifest" href="/manifest.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="ZEN RADAR">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -24,7 +25,7 @@
       <button class="icon" id="searchBtn" title="Search (/)" aria-label="Search">⌕</button>
       <button class="icon" id="refreshBtn" title="Refresh sources" aria-label="Refresh sources">↻</button>
       <button class="icon" id="addBtn" title="Add an event" aria-label="Add an event">+</button>
-      <a class="icon" href="#/settings" title="Settings" aria-label="Settings">⚙</a>
+      <a class="icon" href="#/world/dna" title="My World" aria-label="My World">✦</a>
     </div>
   </header>
 
@@ -34,12 +35,13 @@
       <div class="eyebrow" id="heroEyebrow"></div>
       <h1 id="heroCity">…</h1>
       <div class="stats" id="heroStats"></div>
-      <form class="ask" id="askForm" autocomplete="off"><input id="askIn" placeholder="Ask the radar — “what should I do this weekend?”" aria-label="Ask the radar"><button>Scan</button></form>
+      <form class="ask" id="askForm" autocomplete="off"><input id="askIn" placeholder="Ask your concierge — “what would I genuinely love this weekend?”" aria-label="Ask the concierge"><button>Ask</button></form>
       <div class="ask-chips" id="askChips"></div>
     </div>
   </section>
 
-  <nav class="tabs" id="tabs" aria-label="Views"></nav>
+  <div id="concierge"></div>
+  <nav class="tabs" id="tabs" aria-label="Discovery modes"></nav>
   <div class="filters" id="filters"></div>
   <main id="main" tabindex="-1"><div class="empty">Tuning in…</div></main>
   <footer class="foot"><span>ZEN RADAR · part of <a href="https://zentes-world.vercel.app/hq/" target="_blank" rel="noopener">ZENTE'S WORLD</a></span><span id="footStatus"></span></footer>
@@ -52,8 +54,10 @@
 
 <script src="/vendor/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" defer></script>
-<script src="/app/score.js"></script>
+<script src="/sdk/myworld.js"></script>
+<script src="/app/importers.js"></script>
 <script src="/app/globe.js"></script>
+<script src="/app/world.js"></script>
 <script src="/app/radar.js"></script>
 </body>
 </html>
