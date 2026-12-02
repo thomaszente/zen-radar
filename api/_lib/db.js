@@ -4,7 +4,8 @@ export const SB_URL = process.env.SUPABASE_URL || "https://lglfsezwkfkpdamnvwoo.
 export const SB_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || "sb_publishable_RakT_oAPKgYw-MdxIi76Pw_6SANFeM-";
 
 export function client(token, apikey = SB_KEY) {
-  const H = { apikey, Authorization: "Bearer " + token, "Content-Type": "application/json" };
+  // New-style secret keys (sb_secret_…) aren't JWTs: send them only as apikey.
+  const H = { apikey, "Content-Type": "application/json", ...(token === apikey && /^sb_/.test(token) ? {} : { Authorization: "Bearer " + token }) };
   async function req(path, opt = {}) {
     const r = await fetch(`${SB_URL}/rest/v1/${path}`, { ...opt, headers: { ...H, ...(opt.headers || {}) } });
     const t = await r.text();
